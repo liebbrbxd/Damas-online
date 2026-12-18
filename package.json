@@ -1,0 +1,9 @@
+{
+  "name": "damas-online",
+  "version": "1.0.0",
+  "description": "Damas multijogador com party e link de convite",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" },
+  "dependencies": { "ws": "^8.18.0" }
+}

@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Damas Online</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Jogue damas online com um amigo: crie uma party e mande o link.">
+<style>
+:root{--bg:#f7f5f0;--fg:#1d1d1b;--muted:#6b6962;--card:#fff;--line:#ddd8cc;--accent:#2f6fed;--accent-fg:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#1b1b1a;--fg:#f1efe9;--muted:#a19e95;--card:#272726;--line:#3b3a37;--accent:#6b9bff;--accent-fg:#111}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:480px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:14px}
+h1{font-size:22px;margin:4px 0 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px}
+button{font:inherit;border:0;border-radius:10px;padding:12px 14px;background:var(--accent);color:var(--accent-fg);font-weight:600;cursor:pointer}
+button.alt{background:transparent;color:var(--fg);border:1px solid var(--line)}
+input{font:inherit;padding:11px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg);width:100%;text-transform:lowercase}
+.row{display:flex;gap:8px}
+.row>*{flex:1}
+.muted{color:var(--muted);font-size:14px}
+.code{font-size:30px;font-weight:700;letter-spacing:.12em;text-align:center}
+#status{font-weight:600;text-align:center;min-height:24px}
+#board{display:grid;grid-template-columns:repeat(8,1fr);width:100%;aspect-ratio:1;border-radius:8px;overflow:hidden;border:2px solid #5a3d24;user-select:none;-webkit-user-select:none}
+.sq{display:flex;align-items:center;justify-content:center;background:#f0d9b5;position:relative}
+.sq.d{background:#b58863}
+.sq.sel{background:#e8c547}
+.sq.tgt::after{content:"";width:28%;height:28%;border-radius:50%;background:rgba(0,0,0,.28);position:absolute}
+.pc{width:78%;height:78%;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#ffd75e;font-size:clamp(12px,4.5vw,22px);box-shadow:inset 0 -3px 0 rgba(0,0,0,.3),0 1px 2px rgba(0,0,0,.4)}
+.pc.r{background:#c93a2c;border:2px solid #7d1f16}
+.pc.b{background:#2a2a2a;border:2px solid #0c0c0c}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>Damas online</h1>
+
+  <section id="lobby" class="card">
+    <button id="create">Criar party</button>
+    <div class="muted">ou entre numa party com o código:</div>
+    <div class="row"><input id="codein" placeholder="código" maxlength="8" autocapitalize="off" autocomplete="off"><button id="join" class="alt" style="flex:0 0 auto">Entrar</button></div>
+    <div id="lmsg" class="muted"></div>
+  </section>
+
+  <section id="game" class="hidden">
+    <div id="wait" class="card hidden">
+      <div class="muted">Party criada! Mande o link para seu amigo:</div>
+      <div class="code" id="wcode"></div>
+      <div class="row">
+        <button id="wa">Enviar no WhatsApp</button>
+        <button id="copy" class="alt">Copiar link</button>
+      </div>
+      <div class="muted">Esperando o outro jogador entrar…</div>
+    </div>
+    <div id="status"></div>
+    <div id="board"></div>
+    <div class="row" style="margin-top:12px">
+      <button id="again" class="alt hidden">Jogar de novo</button>
+      <button id="leave" class="alt">Sair</button>
+    </div>
+    <div class="muted" id="me" style="margin-top:8px;text-align:center"></div>
+  </section>
+</main>
+<script src="/game.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let ws = null, code = null, st = null, side = null, sel = null, wanted = null;
+
+let token;
+try { token = localStorage.getItem('damas_token'); } catch (e) {}
+if (!token) {
+  token = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now());
+  try { localStorage.setItem('damas_token', token); } catch (e) {}
+}
+
+const lmsg = t => { $('lmsg').textContent = t || ''; };
+const show = g => { $('lobby').classList.toggle('hidden', g); $('game').classList.toggle('hidden', !g); };
+const inviteLink = () => location.origin + '/?p=' + code;
+
+function connect() {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+  ws.onopen = () => {
+    if (wanted) ws.send(JSON.stringify({ type: 'join', code: wanted, token }));
+  };
+  ws.onmessage = ev => {
+    let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+    if (m.type === 'error') {
+      wanted = null; code = null; show(false); lmsg(m.msg);
+      history.replaceState(null, '', location.pathname);
+    } else if (m.type === 'state') {
+      code = m.code; wanted = m.code; side = m.side; st = m.state;
+      if (location.search !== '?p=' + code) history.replaceState(null, '', '?p=' + code);
+      show(true); render();
+    }
+  };
+  ws.onclose = () => {
+    if (code) $('status').textContent = 'Reconectando…';
+    setTimeout(connect, 1500);
+  };
+}
+function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); else lmsg('Sem conexão, tente de novo.'); }
+
+function render() {
+  if (!st) return;
+  const flip = side === 'b';
+  $('wait').classList.toggle('hidden', !(!st.hasOpponent && side === 'r'));
+  $('wcode').textContent = code;
+  const L = (side && !st.winner && st.turn === side) ? Game.legal(st.board, side, st.jump) : [];
+  if (st.jump >= 0 && st.turn === side) sel = st.jump;
+  else if (sel != null && !L.some(x => x.from === sel)) sel = null;
+  const tg = sel != null ? L.filter(m => m.from === sel).map(m => m.to) : [];
+  const bd = $('board'); bd.textContent = '';
+  for (let k = 0; k < 64; k++) {
+    const i = flip ? 63 - k : k, r = k >> 3, c = k & 7, d = document.createElement('div');
+    d.className = 'sq' + ((r + c) % 2 ? ' d' : '') + (i === sel ? ' sel' : '') + (tg.includes(i) ? ' tgt' : '');
+    const p = st.board[i];
+    if (p !== '.') {
+      const x = document.createElement('div');
+      x.className = 'pc ' + p.toLowerCase();
+      if (p === 'R' || p === 'B') x.textContent = '★';
+      d.appendChild(x);
+    }
+    d.onclick = () => tap(i);
+    bd.appendChild(d);
+  }
+  let t;
+  if (st.winner) t = side ? (st.winner === side ? '🎉 Você ganhou!' : 'Você perdeu.') : 'Fim de jogo';
+  else if (!st.hasOpponent) t = 'Aguardando adversário…';
+  else if (!side) t = 'Você está assistindo';
+  else t = st.turn === side ? (st.jump >= 0 ? 'Sua vez: continue capturando!' : 'Sua vez') : 'Vez do adversário…';
+  $('status').textContent = t;
+  $('me').textContent = side ? ('Você joga com as ' + (side === 'r' ? 'vermelhas' : 'pretas') + ' · party ' + code) : ('Party ' + code + ' (cheia, você só assiste)');
+  $('again').classList.toggle('hidden', !st.winner || !side);
+}
+
+function tap(i) {
+  if (!st || !side || st.winner || !st.hasOpponent || st.turn !== side) return;
+  const L = Game.legal(st.board, side, st.jump);
+  if (sel != null && L.some(x => x.from === sel && x.to === i)) {
+    send({ type: 'move', from: sel, to: i });
+    sel = null; return;
+  }
+  sel = L.some(x => x.from === i) ? i : null;
+  render();
+}
+
+function join(c) {
+  c = (c || '').trim().toLowerCase();
+  if (!c) return;
+  wanted = c; sel = null;
+  send({ type: 'join', code: c, token });
+}
+
+$('create').onclick = () => { sel = null; send({ type: 'create', token }); };
+$('join').onclick = () => join($('codein').value);
+$('again').onclick = () => send({ type: 'again' });
+$('leave').onclick = () => { wanted = null; code = null; st = null; history.replaceState(null, '', location.pathname); show(false); lmsg(''); if (ws) { ws.onclose = null; ws.close(); connect(); } };
+$('wa').onclick = () => window.open('https://wa.me/?text=' + encodeURIComponent('Vem jogar damas comigo: ' + inviteLink()), '_blank');
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(inviteLink()); $('copy').textContent = 'Copiado!'; }
+  catch (e) { prompt('Copie o link:', inviteLink()); }
+  setTimeout(() => { $('copy').textContent = 'Copiar link'; }, 1800);
+};
+
+const p = new URLSearchParams(location.search).get('p');
+if (p) wanted = p.toLowerCase();
+connect();
+</script>
+</body>
+</html>
